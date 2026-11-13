@@ -484,11 +484,23 @@ export async function getItems(options = defaultOptions) {
 }
 
 export async function getFlea(options = defaultOptions) {
-    const { lang, gameMode } = mergeOptions(options);
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'flea.get', args: options});
+    }
+    let { lang, gameMode } = mergeOptions(options);
+    lang = validateLanguage(lang);
     if (!gameData.items[gameMode]) {
         await updateItems();
     }
-    return jsonApi.translate(gameData.items[gameMode], {lang}).fleaMarket;
+    // translate only the flea market data rather than the entire items dataset
+    const items = gameData.items[gameMode];
+    return jsonApi.translate({
+        data: {
+            data: {fleaMarket: items.data.data.fleaMarket},
+            translations: items.data.translations?.filter(jPath => jPath.startsWith('$.data.fleaMarket')),
+        },
+        locale: items.locale,
+    }, {lang}).fleaMarket;
 };
 
 export async function getAmmo(options = defaultOptions) {
@@ -549,7 +561,7 @@ export async function getTasks(options = defaultOptions) {
 
 export async function getGoonReports(options = defaultOptions) {
     const { gameMode } = mergeOptions(options);
-    if (gameData.maps[gameMode]) {
+    if (!gameData.maps[gameMode]) {
         await updateMaps();
     }
     return gameData.maps[gameMode].data.data.goonReports;
