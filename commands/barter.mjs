@@ -39,12 +39,11 @@ const defaultFunction = {
 
         const matchedBarters = [];
 
-        const [items, barters, traders] = await Promise.all([
-            gameData.items.getAll({lang, gameMode}),
-            gameData.barters.getAll({gameMode}),
+        const searchedItems = await gameData.items.search(searchString, {lang, gameMode});
+        const [barters, traders] = await Promise.all([
+            gameData.barters.getForItems(searchedItems.map(item => item.id), {gameMode}),
             gameData.traders.getAll({lang, gameMode})
         ]);
-        const searchedItems = items.filter(item => item.name.toLowerCase().includes(searchString.toLowerCase()));
 
         for (const item of searchedItems) {
             for (const barter of barters) {
@@ -73,7 +72,13 @@ const defaultFunction = {
 
         let embeds = [];
 
-        const prog = await progress.getProgressOrDefault(interaction.user.id);
+        const shownBarters = matchedBarters.slice(0, MAX_BARTERS).map(id => barters.find(r => r.id === id));
+        const [prog, items, otherRewardItems] = await Promise.all([
+            progress.getProgressOrDefault(interaction.user.id),
+            gameData.items.getByIds(createEmbed.getRecipeItemIds(shownBarters), {lang, gameMode}),
+            // only names and links are needed for barters listed after the ones shown
+            gameData.items.getSummaries(matchedBarters.slice(MAX_BARTERS).map(id => barters.find(r => r.id === id).rewardItems[0].item), {lang, gameMode}),
+        ]);
 
         for (let i = 0; i < matchedBarters.length; i = i + 1) {
             const barter = barters.find(b => b.id === matchedBarters[i]);
@@ -96,7 +101,7 @@ const defaultFunction = {
 
             for (let i = MAX_BARTERS; i < matchedBarters.length; i = i + 1) {
                 const barter = barters.find(b => b.id === matchedBarters[i]);
-                const rewardItem = items.find(it => it.id === barter.rewardItems[0].item);
+                const rewardItem = otherRewardItems.find(it => it.id === barter.rewardItems[0].item);
                 const trader = traders.find(tr => tr.id === barter.trader);
                 const bitemname = `[${rewardItem.name}](${rewardItem.link}) (${trader.name} LL${barter.minTraderLevel})`;
 

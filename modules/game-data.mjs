@@ -101,6 +101,39 @@ function validateLanguage(langCode) {
     return langCode;
 }
 
+// Translating a whole dataset deep-copies all of it, so translate only the entries a caller needs,
+// using just the translation paths that apply to that collection.
+const translateEntries = (source, collection, entries, lang) => {
+    const prefixes = [`$.data.${collection}.`, `$.data.${collection}[`];
+    return jsonApi.translate({
+        data: {
+            data: {[collection]: entries},
+            translations: source.data.translations?.filter(jPath => prefixes.some(prefix => jPath.startsWith(prefix))),
+        },
+        locale: source.locale,
+    }, {lang})[collection];
+};
+
+// Look up a single translation key the same way jsonApi.translate does.
+const localize = (source, lang, key) => source.locale[lang]?.[key] ?? source.locale.en?.[key] ?? key;
+
+// Values derived from a dataset are cached against the object they came from,
+// so they're dropped automatically when an update replaces that object.
+const derivedCache = new WeakMap();
+const cached = (sourceObject, key, build) => {
+    let cache = derivedCache.get(sourceObject);
+    if (!cache) {
+        cache = new Map();
+        derivedCache.set(sourceObject, cache);
+    }
+    if (!cache.has(key)) {
+        cache.set(key, build());
+    }
+    return cache.get(key);
+};
+
+const sortByName = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
 const getLocales = async (path) => {
     const locales = {};
     await Promise.all(gameData.languages.map(langCode => {
@@ -251,6 +284,61 @@ export async function getBosses(options = defaultOptions) {
     return Object.values(jsonApi.translate(gameData.maps[gameMode], {lang}).mobs);
 }
 
+// position data (loot, spawns, extracts, etc.) makes up most of the maps dataset and isn't used by commands
+const mapSummaryExcludedFields = ['spawns', 'extracts', 'transits', 'hazards', 'lootContainers', 'lootLoose', 'switches', 'stationaryWeapons', 'btrStops'];
+
+export async function getMapSummaries(options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'maps.getSummaries', args: options});
+    }
+    let { lang, gameMode } = mergeOptions(options);
+    lang = validateLanguage(lang);
+    if (!gameData.maps[gameMode]) {
+        await updateMaps();
+    }
+    const source = gameData.maps[gameMode];
+    const maps = Object.values(source.data.data.maps).map(map => {
+        const summary = {...map};
+        for (const field of mapSummaryExcludedFields) {
+            delete summary[field];
+        }
+        return summary;
+    });
+    return translateEntries(source, 'maps', maps, lang);
+}
+
+// bosses without their equipment and loot, which are most of the mob data
+export async function getBossSummaries(options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'bosses.getSummaries', args: options});
+    }
+    let { lang, gameMode } = mergeOptions(options);
+    lang = validateLanguage(lang);
+    if (!gameData.maps[gameMode]) {
+        await updateMaps();
+    }
+    const source = gameData.maps[gameMode];
+    const mobs = Object.values(source.data.data.mobs).map(({equipment, items, ...summary}) => summary);
+    return translateEntries(source, 'mobs', mobs, lang);
+}
+
+export async function getBoss(id, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'bosses.get', args: [id, options]});
+    }
+    let { lang, gameMode } = mergeOptions(options);
+    lang = validateLanguage(lang);
+    if (!gameData.maps[gameMode]) {
+        await updateMaps();
+    }
+    const source = gameData.maps[gameMode];
+    const mob = source.data.data.mobs[id];
+    if (!mob) {
+        return undefined;
+    }
+    return translateEntries(source, 'mobs', [mob], lang)[0];
+}
+
 export async function updateTraders() {
     for (const gameMode of gameModes) {
         const [response, langData] = await Promise.all([
@@ -366,6 +454,19 @@ export async function getBarters(options = defaultOptions) {
     return updateBarters().then(b => b[gameMode]);
 }
 
+// recipes (barters or crafts) that reward or require any of the given items
+const recipesUsingItems = (recipes, itemIds) => {
+    const ids = new Set(itemIds);
+    return recipes.filter(recipe => recipe.rewardItems.some(r => ids.has(r.item)) || recipe.requiredItems.some(r => ids.has(r.item)));
+};
+
+export async function getBartersForItems(itemIds, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'barters.getForItems', args: [itemIds, options]});
+    }
+    return recipesUsingItems(await getBarters(options), itemIds);
+}
+
 export async function updateCrafts() {
     for (const gameMode of gameModes) {
         const response = await jsonApi.request(`${gameMode}/crafts`);
@@ -387,6 +488,13 @@ export async function getCrafts(options = defaultOptions) {
         return gameData.crafts[gameMode];
     }
     return updateCrafts().then(c => c[gameMode]);
+}
+
+export async function getCraftsForItems(itemIds, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'crafts.getForItems', args: [itemIds, options]});
+    }
+    return recipesUsingItems(await getCrafts(options), itemIds);
 }
 
 export async function updateItems() {
@@ -483,51 +591,101 @@ export async function getItems(options = defaultOptions) {
     return Object.values(jsonApi.translate(gameData.items[gameMode], {lang}).items);
 }
 
-export async function getFlea(options = defaultOptions) {
-    if (process.env.IS_SHARD) {
-        return getParentReply({data: 'gameData', function: 'flea.get', args: options});
-    }
+const getItemSource = async (options) => {
     let { lang, gameMode } = mergeOptions(options);
     lang = validateLanguage(lang);
     if (!gameData.items[gameMode]) {
         await updateItems();
     }
-    // translate only the flea market data rather than the entire items dataset
-    const items = gameData.items[gameMode];
-    return jsonApi.translate({
-        data: {
-            data: {fleaMarket: items.data.data.fleaMarket},
-            translations: items.data.translations?.filter(jPath => jPath.startsWith('$.data.fleaMarket')),
-        },
-        locale: items.locale,
-    }, {lang}).fleaMarket;
+    return { source: gameData.items[gameMode], lang };
+};
+
+// translated names of every item, in dataset order, for searching and autocomplete
+const getItemIndex = (source, lang) => cached(source.data, `index:${lang}`, () => Object.values(source.data.data.items).map(item => ({
+    id: item.id,
+    name: localize(source, lang, item.name),
+    shortName: localize(source, lang, item.shortName),
+    link: item.link,
+})));
+const getSortedItemIndex = (source, lang) => cached(source.data, `sortedIndex:${lang}`, () => [...getItemIndex(source, lang)].sort(sortByName));
+const getItemIndexById = (source, lang) => cached(source.data, `indexById:${lang}`, () => new Map(getItemIndex(source, lang).map(item => [item.id, item])));
+
+const itemCategoryFilters = {
+    ammo: item => item.categories[0] === '5485a8684bdc2da71d8b4567',
+    stim: item => item.categories[0] === '5448f3a64bdc2d60728b456a',
+    key: item => item.categories.some(id => id === '543be5e94bdc2df1348b4568'),
+    battlePassDocument: item => item.categories[0] === '6a28212a0368f4438b0d0a45',
+};
+
+const getItemsMatching = async (options, filter) => {
+    const { source, lang } = await getItemSource(options);
+    return translateEntries(source, 'items', Object.values(source.data.data.items).filter(filter), lang);
+};
+
+// returns {id, name, shortName, link} for each item whose name contains the search string
+export async function searchItems(searchString, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'items.search', args: [searchString, options]});
+    }
+    const { source, lang } = await getItemSource(options);
+    const search = (searchString ?? '').toLowerCase();
+    return getItemIndex(source, lang).filter(item => item.name.toLowerCase().includes(search));
+}
+
+// returns {id, name, shortName, link} for the given item ids
+export async function getItemSummaries(ids, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'items.getSummaries', args: [ids, options]});
+    }
+    const { source, lang } = await getItemSource(options);
+    const index = getItemIndexById(source, lang);
+    return [...new Set(ids)].map(id => index.get(id)).filter(Boolean);
+}
+
+// returns the full translated items for the given item ids
+export async function getItemsByIds(ids, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'items.getByIds', args: [ids, options]});
+    }
+    const { source, lang } = await getItemSource(options);
+    const items = source.data.data.items;
+    return translateEntries(source, 'items', [...new Set(ids)].map(id => items[id]).filter(Boolean), lang);
+}
+
+export async function getFlea(options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'flea.get', args: options});
+    }
+    const { source, lang } = await getItemSource(options);
+    return translateEntries(source, 'fleaMarket', source.data.data.fleaMarket, lang);
 };
 
 export async function getAmmo(options = defaultOptions) {
     if (process.env.IS_SHARD) {
         return getParentReply({data: 'gameData', function: 'items.getAmmo', args: options});
     }
-    return getItems(options).then(items => {
-        return items.filter(item => item.categories[0] === '5485a8684bdc2da71d8b4567');
-    });
+    return getItemsMatching(options, itemCategoryFilters.ammo);
 }
 
 export async function getStims(options = defaultOptions) {
     if (process.env.IS_SHARD) {
         return getParentReply({data: 'gameData', function: 'items.getStims', args: options});
     }
-    return getItems(options).then(items => {
-        return items.filter(item => item.categories[0] === '5448f3a64bdc2d60728b456a');
-    });
+    return getItemsMatching(options, itemCategoryFilters.stim);
+}
+
+export async function getKeys(options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'items.getKeys', args: options});
+    }
+    return getItemsMatching(options, itemCategoryFilters.key);
 }
 
 export async function getBattlePassDocuments(options = defaultOptions) {
     if (process.env.IS_SHARD) {
         return getParentReply({data: 'gameData', function: 'items.getBattlePassDocuments', args: options});
     }
-    return getItems(options).then(items => {
-        return items.filter(item => item.categories[0] === '6a28212a0368f4438b0d0a45').sort((a, b) => a.name - b.name);
-    });
+    return getItemsMatching(options, itemCategoryFilters.battlePassDocument).then(items => items.sort((a, b) => a.name - b.name));
 }
 
 export async function updateTasks() {
@@ -559,6 +717,55 @@ export async function getTasks(options = defaultOptions) {
     return Object.values(jsonApi.translate(gameData.tasks[gameMode], {lang}).tasks);
 };
 
+const getTaskSource = async (options) => {
+    let { lang, gameMode } = mergeOptions(options);
+    lang = validateLanguage(lang);
+    if (!gameData.tasks[gameMode]) {
+        await updateTasks();
+    }
+    return { source: gameData.tasks[gameMode], lang };
+};
+
+// translated names of every task, in dataset order, for searching and autocomplete
+const getTaskIndex = (source, lang) => cached(source.data, `index:${lang}`, () => Object.values(source.data.data.tasks).map(task => ({
+    id: task.id,
+    name: localize(source, lang, task.name),
+})));
+
+// returns {id, name} for each task whose name contains the search string
+export async function searchTasks(searchString, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'tasks.search', args: [searchString, options]});
+    }
+    const { source, lang } = await getTaskSource(options);
+    const search = (searchString ?? '').toLowerCase();
+    return getTaskIndex(source, lang).filter(task => task.name.toLowerCase().includes(search));
+}
+
+export async function getTask(id, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'tasks.get', args: [id, options]});
+    }
+    const { source, lang } = await getTaskSource(options);
+    const task = Object.values(source.data.data.tasks).find(t => t.id === id);
+    if (!task) {
+        return undefined;
+    }
+    return translateEntries(source, 'tasks', [task], lang)[0];
+}
+
+// tasks with objectives that need the item (as a key or a required item)
+export async function getTasksForItem(itemId, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'tasks.getForItem', args: [itemId, options]});
+    }
+    const { source, lang } = await getTaskSource(options);
+    const tasks = Object.values(source.data.data.tasks).filter(task => task.objectives.some(obj => {
+        return obj.requiredKeys?.some(keyOptions => keyOptions.some(k => k === itemId)) || obj.items?.some(id => id === itemId);
+    }));
+    return translateEntries(source, 'tasks', tasks, lang);
+}
+
 export async function getGoonReports(options = defaultOptions) {
     const { gameMode } = mergeOptions(options);
     if (!gameData.maps[gameMode]) {
@@ -582,13 +789,118 @@ export async function getAchievements(options = defaultOptions) {
     if (process.env.IS_SHARD) {
         return getParentReply({data: 'gameData', function: 'achievements.getAll', args: options});
     }
+    const { source, lang } = await getTaskSource(options);
+    return translateEntries(source, 'achievements', Object.values(source.data.data.achievements), lang);
+};
+
+const autocompleteLimit = 25;
+const allLocalizations = getCommandLocalizations('all_desc');
+
+// ids of every item rewarded or required by a list of barters or crafts
+const getRecipeItemIds = recipes => cached(recipes, 'itemIds', () => new Set(recipes.flatMap(recipe => {
+    return [...recipe.rewardItems, ...recipe.requiredItems].map(r => r.item);
+})));
+
+// sorted item names for item autocomplete types; types without a filter list every item
+const getItemNameChoices = async (type, options) => {
+    const { source, lang } = await getItemSource(options);
+    let ids;
+    if (type === 'barter') {
+        ids = getRecipeItemIds(await getBarters(options));
+    } else if (type === 'craft') {
+        ids = getRecipeItemIds(await getCrafts(options));
+    } else if (itemCategoryFilters[type]) {
+        ids = cached(source.data, `ids:${type}`, () => {
+            return new Set(Object.values(source.data.data.items).filter(itemCategoryFilters[type]).map(item => item.id));
+        });
+    }
+    const index = getSortedItemIndex(source, lang);
+    return (ids ? index.filter(item => ids.has(item.id)) : index).map(item => item.name);
+};
+
+const getHideoutNameChoices = async (requestedLang, options) => {
+    const { gameMode } = mergeOptions(options);
+    const lang = validateLanguage(requestedLang);
+    if (!gameData.hideout[gameMode]) {
+        await updateHideout();
+    }
+    const source = gameData.hideout[gameMode];
+    const names = [...cached(source.data, `sortedNames:${lang}`, () => {
+        return Object.values(source.data.data).map(station => localize(source, lang, station.name)).sort();
+    })];
+    names.push(allLocalizations[requestedLang] || allLocalizations['en-US']);
+    return names;
+};
+
+const getTaskNameChoices = async (options) => {
+    const { source, lang } = await getTaskSource(options);
+    return cached(source.data, `sortedNames:${lang}`, () => getTaskIndex(source, lang).map(task => task.name).sort());
+};
+
+const getBossChoices = async (options) => {
     let { lang, gameMode } = mergeOptions(options);
     lang = validateLanguage(lang);
-    if (!gameData.tasks[gameMode]) {
-        await updateTasks();
+    if (!gameData.maps[gameMode]) {
+        await updateMaps();
     }
-    return Object.values(jsonApi.translate(gameData.tasks[gameMode], {lang}).achievements);
+    const source = gameData.maps[gameMode];
+    return cached(source.data, `bossChoices:${lang}`, () => {
+        const bossChoices = [];
+        for (const map of Object.values(source.data.data.maps)) {
+            for (const spawn of map.bosses) {
+                // Don't add Rogues and Raiders
+                if (spawn.mob === 'ExUsec' || spawn.mob === 'PmcBot') {
+                    continue;
+                }
+                if (bossChoices.some(choice => choice.value === spawn.mob)) {
+                    continue;
+                }
+                const mob = source.data.data.mobs[spawn.mob];
+                if (!mob) {
+                    continue;
+                }
+                bossChoices.push({name: localize(source, lang, mob.name), value: mob.id});
+            }
+        }
+        return bossChoices.sort((a, b) => a.name.localeCompare(b.name));
+    });
 };
+
+// returns at most 25 autocomplete choices matching the search string
+export async function getAutocompleteChoices(type, searchString, options = defaultOptions) {
+    if (process.env.IS_SHARD) {
+        return getParentReply({data: 'gameData', function: 'autocomplete.getChoices', args: [type, searchString, options]});
+    }
+    options = mergeOptions(options);
+    const search = (searchString ?? '').toLowerCase();
+    if (type === 'boss') {
+        const choices = await getBossChoices(options);
+        return choices.filter(choice => choice.name.toLowerCase().includes(search)).slice(0, autocompleteLimit);
+    }
+    let names;
+    if (type === 'hideout') {
+        names = await getHideoutNameChoices(options.lang, options);
+    } else if (type === 'quest') {
+        names = await getTaskNameChoices(options);
+    } else {
+        names = await getItemNameChoices(type, options);
+    }
+    if (type === 'ammo') {
+        const ammoSearch = search.replace(/\./g, '');
+        return names.filter(name => name.toLowerCase().replace(/\./g, '').includes(ammoSearch)).slice(0, autocompleteLimit);
+    }
+    const matches = [];
+    for (const name of names) {
+        if (!name.toLowerCase().includes(search)) {
+            continue;
+        }
+        matches.push(name);
+        if (matches.length >= autocompleteLimit) {
+            break;
+        }
+    }
+    return matches;
+}
 
 export async function updateAll(rejectOnError = false) {
     try {
@@ -668,6 +980,7 @@ const getChoices = (choiceType, options) => {
 const gameDataExport = {
     maps: {
         getAll: getMaps,
+        getSummaries: getMapSummaries,
         update: updateMaps,
         choices: (includeAllOption, options) => {
             return getChoices('map', includeAllOption, options);
@@ -678,6 +991,8 @@ const gameDataExport = {
     },
     bosses: {
         getAll: getBosses,
+        getSummaries: getBossSummaries,
+        get: getBoss,
         choices: (includeAllOption, options) => {
             return getChoices('boss', includeAllOption, options);
         }
@@ -692,11 +1007,16 @@ const gameDataExport = {
             return traders.find(trader => trader.id === id);
         },
         getMerchants: async (options) => {
-            const [traders, items, barters] = await Promise.all([
+            if (process.env.IS_SHARD) {
+                return getParentReply({data: 'gameData', function: 'traders.getMerchants', args: options});
+            }
+            // vendor ids aren't translated, so check the untranslated items
+            const [traders, { source }, barters] = await Promise.all([
                 getTraders(options),
-                getItems(options),
+                getItemSource(options),
                 getBarters(options),
             ]);
+            const items = Object.values(source.data.data.items);
             return traders.filter(trader => barters.some(b => b.trader === trader.id) || items.some(i => i.buyFor.some(buy => buy.vendor.id === trader.id)));
         },
         update: updateTraders,
@@ -761,10 +1081,12 @@ const gameDataExport = {
         },
     },
     barters: {
-        getAll: getBarters
+        getAll: getBarters,
+        getForItems: getBartersForItems,
     },
     crafts: {
-        getAll: getCrafts
+        getAll: getCrafts,
+        getForItems: getCraftsForItems,
     },
     items: {
         getAll: getItems,
@@ -772,30 +1094,24 @@ const gameDataExport = {
             if (process.env.IS_SHARD) {
                 return getParentReply({data: 'gameData', function: 'items.get', args: [id, options]});
             }
-            const items = await getItems(options);
-            return items.find(item => item.id === id);
+            return getItemsByIds([id], options).then(items => items[0]);
         },
+        getByIds: getItemsByIds,
+        getSummaries: getItemSummaries,
+        search: searchItems,
         getAmmo: getAmmo,
         getStims: getStims,
         getBattlePassDocuments,
-        getKeys: async (options) => {
-            if (process.env.IS_SHARD) {
-                return getParentReply({data: 'gameData', function: 'items.getKeys', args: options});
-            }
-            return getItems(options).then(items => {
-                return items.filter(item => item.categories.some(id => id === '543be5e94bdc2df1348b4568'));
-            });
-        },
+        getKeys: getKeys,
     },
     tasks: {
         getAll: getTasks,
-        get: async (id, options) => {
-            if (process.env.IS_SHARD) {
-                return getParentReply({data: 'gameData', function: 'tasks.get', args: [id, options]});
-            }
-            const tasks = await getTasks(options);
-            return tasks.find(task => task.id === id);
-        },
+        get: getTask,
+        getForItem: getTasksForItem,
+        search: searchTasks,
+    },
+    autocomplete: {
+        getChoices: getAutocompleteChoices,
     },
     playerLevels: {
         getAll: getPlayerLevels,

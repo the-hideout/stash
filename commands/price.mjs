@@ -32,14 +32,7 @@ const defaultFunction = {
         // Get the search string from the user invoked command
         const searchString = interaction.options.getString('name');
 
-        const [ items, traders, hideout, barters, crafts ] = await Promise.all([
-            gameData.items.getAll({lang, gameMode}),
-            gameData.traders.getAll({lang, gameMode}),
-            gameData.hideout.getAll({lang, gameMode}),
-            gameData.barters.getAll({ gameMode}),
-            gameData.crafts.getAll({ gameMode}),
-        ]);
-        const matchedItems = items.filter(i => i.name.toLowerCase().includes(searchString.toLowerCase()));
+        const matchedItems = await gameData.items.search(searchString, {lang, gameMode});
 
         if (matchedItems.length === 0) {
             const embed = new EmbedBuilder();
@@ -65,8 +58,17 @@ const defaultFunction = {
             }
         }
 
+        const shownIds = matchedItems.slice(0, MAX_ITEMS).map(item => item.id);
+        const [ items, traders, hideout, barters, crafts ] = await Promise.all([
+            gameData.items.getByIds(shownIds, {lang, gameMode}),
+            gameData.traders.getAll({lang, gameMode}),
+            gameData.hideout.getAll({lang, gameMode}),
+            gameData.barters.getForItems(shownIds, {gameMode}),
+            gameData.crafts.getForItems(shownIds, {gameMode}),
+        ]);
+
         for (let i = 0; i < matchedItems.length; i = i + 1) {
-            const item = matchedItems[i];
+            const item = items.find(it => it.id === matchedItems[i].id);
             const embed = await createEmbed.price(item, interaction, {items, traders, hideout, barters, crafts, interactionSettings: {lang, gameMode}, progress: prog});
 
             embeds.push(embed);

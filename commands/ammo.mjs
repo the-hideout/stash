@@ -63,9 +63,6 @@ const defaultFunction = {
             });
         }
 
-        const clientStatus = interaction.member?.presence?.clientStatus;
-        let mobile = clientStatus?.mobile === 'online' && clientStatus?.desktop !== 'online' && clientStatus?.web !== 'online';
-
         const embed = new EmbedBuilder();
         embed.setURL(`https://tarkov.dev/ammo`);
 
@@ -170,24 +167,9 @@ const defaultFunction = {
                 ...tableData[i],
             ]);
             table.setAlign(i, asciiTable.LEFT);
-            if (!mobile) {
-                continue;
-            } 
-            embed.addFields({
-                name: tableData[i][0],
-                value: tableData[i].reduce((data, value, index) =>{
-                    if (index !== 0) {
-                        data.push(`${tableHeaders[index]}: ${value}`);
-                    };
-                    return data;
-                }, []).join('\n'),
-                inline: true,
-            });
         }
 
-        if (!mobile) {
-            embed.setDescription('```' + table.toString() + '```');
-        }
+        embed.setDescription('```' + table.toString() + '```');
         return interaction.editReply({ embeds: [embed] });
     },
     examples: [

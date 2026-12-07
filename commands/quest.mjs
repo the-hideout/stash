@@ -27,11 +27,10 @@ const defaultFunction = {
         const gameModeLabel = t(`Game mode: {{gameMode}}`, {gameMode: commandT(`game_mode_${gameMode}`)});
         const searchString = interaction.options.getString('name');
 
-        const [tasks, traders] = await Promise.all([
-            gameData.tasks.getAll({lang, gameMode}),
+        const [matchedTasks, traders] = await Promise.all([
+            gameData.tasks.search(searchString, {lang, gameMode}),
             gameData.traders.getAll({lang, gameMode}),
         ]);
-        const matchedTasks = tasks.filter(t => t.name.toLowerCase().includes(searchString.toLowerCase()));
 
         if (matchedTasks.length === 0) {
             const embed = new EmbedBuilder();
@@ -45,11 +44,8 @@ const defaultFunction = {
             });
         }
 
-        let task = matchedTasks.find(t => t.name.toLowerCase() === searchString.toLowerCase());
-
-        if (!task) {
-            task = matchedTasks[0];
-        }
+        const matchedTask = matchedTasks.find(t => t.name.toLowerCase() === searchString.toLowerCase()) ?? matchedTasks[0];
+        const task = await gameData.tasks.get(matchedTask.id, {lang, gameMode});
 
         const trader = traders.find(t => t.id === task.trader);
 

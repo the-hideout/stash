@@ -73,7 +73,7 @@ const defaultFunction = {
         }
         
         const [maps, documents] = await Promise.all([
-            gameData.maps.getAll({lang, gameMode}),
+            gameData.maps.getSummaries({lang, gameMode}),
             gameData.items.getBattlePassDocuments({lang, gameMode}),
         ]);
         maps.sort((a, b) => b.name - a.name);
