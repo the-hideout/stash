@@ -22,7 +22,6 @@ const discordClient = new Client({
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.DirectMessages,
-        GatewayIntentBits.GuildPresences,
     ],
     partials: [Partials.Channel, Partials.Message, Partials.Reaction],
 });
