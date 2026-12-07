@@ -32,16 +32,7 @@ const defaultFunction = {
         // Get the search string from the user invoked command
         const searchString = interaction.options.getString('name');
 
-        const [ items, traders, hideout, barters, crafts, maps, tasks ] = await Promise.all([
-            gameData.items.getAll({lang, gameMode}),
-            gameData.traders.getAll({lang, gameMode}),
-            gameData.hideout.getAll({lang, gameMode}),
-            gameData.barters.getAll({ gameMode}),
-            gameData.crafts.getAll({ gameMode}),
-            gameData.maps.getAll({ lang, gameMode}),
-            gameData.tasks.getAll({ lang, gameMode }),
-        ]);
-        const matchedItems = items.filter(i => i.name.toLowerCase().includes(searchString.toLowerCase()));
+        const matchedItems = await gameData.items.search(searchString, {lang, gameMode});
 
         if (matchedItems.length === 0) {
             const embed = new EmbedBuilder();
@@ -66,8 +57,19 @@ const defaultFunction = {
             }
         }
 
+        const shownIds = matchedItems.slice(0, MAX_ITEMS).map(item => item.id);
+        const [ barters, crafts, traders, hideout, maps ] = await Promise.all([
+            gameData.barters.getForItems(shownIds, {gameMode}),
+            gameData.crafts.getForItems(shownIds, {gameMode}),
+            gameData.traders.getAll({lang, gameMode}),
+            gameData.hideout.getAll({lang, gameMode}),
+            gameData.maps.getSummaries({lang, gameMode}),
+        ]);
+        // the shown items plus everything their barters and crafts use
+        const items = await gameData.items.getByIds([...shownIds, ...createEmbed.getRecipeItemIds([...barters, ...crafts])], {lang, gameMode});
+
         for (let i = 0; i < matchedItems.length; i = i + 1) {
-            const item = matchedItems[i];
+            const item = items.find(it => it.id === matchedItems[i].id);
             const priceEmbed = await createEmbed.price(item, interaction, {items, traders, hideout, barters, crafts, interactionSettings: {lang, gameMode}, progress: prog});
 
             embeds.push(priceEmbed);
@@ -82,11 +84,11 @@ const defaultFunction = {
                 embeds.push(await createEmbed.craft(craft, interaction, {items, hideout, progress: prog, interactionSettings: {lang, gameMode}}));
             }
             
-            if (item.categories.some(cat => cat.id === '543be5e94bdc2df1348b4568')) {
+            if (item.categories.some(cat => cat === '543be5e94bdc2df1348b4568')) {
                 embeds.push(await createEmbed.unlockMaps(item, interaction, {maps, interactionSettings: {lang, gameMode}}));
             }
 
-            embeds.push(await createEmbed.itemUsedInTasks(item, interaction, {tasks, interactionSettings: {lang, gameMode}}));
+            embeds.push(await createEmbed.itemUsedInTasks(item, interaction, {interactionSettings: {lang, gameMode}}));
 
             if (i >= MAX_ITEMS - 1) {
                 break;

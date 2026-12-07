@@ -7,7 +7,22 @@ import progress from './progress-shard.mjs';
 import gameData from './game-data.mjs';
 import { getFixedT } from './translations.mjs';
 
+// ids of every item rewarded or required by a list of barters or crafts
+const getRecipeItemIds = (recipes) => [...new Set(recipes.flatMap(recipe => {
+    return [...recipe.rewardItems, ...recipe.requiredItems].map(r => r.item);
+}))];
+
+// returns the provided items plus any of the given ids that weren't provided
+const withItems = async (items = [], ids, settings) => {
+    const missing = ids.filter(id => !items.some(item => item.id === id));
+    if (missing.length === 0) {
+        return items;
+    }
+    return [...items, ...await gameData.items.getByIds(missing, settings)];
+};
+
 const createEmbed = {
+    getRecipeItemIds,
     barter: async (barter, interaction, options = {}) => {
         const { lang, gameMode } = options.interactionSettings ?? await progress.getInteractionSettings(interaction);
         const t = getFixedT(lang);
@@ -15,7 +30,7 @@ const createEmbed = {
         const gameModeLabel = t(`Game mode: {{gameMode}}`, {gameMode: commandT(`game_mode_${gameMode}`)});
 
         const [ items, traders, prog ] = await Promise.all([
-            options.items ?? gameData.items.getAll({lang, gameMode}),
+            withItems(options.items, getRecipeItemIds([barter]), {lang, gameMode}),
             options.traders ?? gameData.traders.getAll({lang, gameMode}),
             options.progress ?? progress.getProgressOrDefault(interaction.user.id),
         ]);
@@ -102,7 +117,7 @@ const createEmbed = {
         const gameModeLabel = t(`Game mode: {{gameMode}}`, {gameMode: commandT(`game_mode_${gameMode}`)});
 
         const [ items, hideout, prog ] = await Promise.all([
-            options.items ?? gameData.items.getAll({lang, gameMode}),
+            withItems(options.items, getRecipeItemIds([craft]), {lang, gameMode}),
             options.hideout ?? gameData.hideout.getAll({lang, gameMode}),
             options.progress ?? progress.getProgressOrDefault(interaction.user.id)
         ]);
@@ -198,15 +213,15 @@ const createEmbed = {
         const commandT = getFixedT(lang, 'command');
         const gameModeLabel = t(`Game mode: {{gameMode}}`, {gameMode: commandT(`game_mode_${gameMode}`)});
 
-        const [ maps, bossesData, items ] = await Promise.all([
-            options.maps ?? gameData.maps.getAll({lang, gameMode}),
-            options.bosses ?? gameData.bosses.getAll({lang, gameMode}),
-            options.items ?? gameData.items.getAll({lang, gameMode}),
+        const [ maps, bossesData ] = await Promise.all([
+            options.maps ?? gameData.maps.getSummaries({lang, gameMode}),
+            options.bosses ?? gameData.bosses.getSummaries({lang, gameMode}),
         ]);
 
         const embed = new EmbedBuilder();
 
         const selectedMapData = maps.find(mapObject => mapObject.id === map.id);
+        const items = await withItems(options.items, selectedMapData.accessKeys, {lang, gameMode});
         let displayDuration = `${selectedMapData.raidDuration} ${t('minutes')}`;
 
         // Get left and right real tarkov time
@@ -305,14 +320,15 @@ const createEmbed = {
         const commandT = getFixedT(lang, 'command');
         const gameModeLabel = t(`Game mode: {{gameMode}}`, {gameMode: commandT(`game_mode_${gameMode}`)});
 
-        const [ items, traders, hideout, barters, crafts, prog ] = await Promise.all([
-            options.items ?? gameData.items.getAll({lang, gameMode}),
+        const [ traders, hideout, barters, crafts, prog ] = await Promise.all([
             options.traders ?? gameData.traders.getAll({lang, gameMode}),
             options.hideout ?? gameData.hideout.getAll({lang, gameMode}),
-            options.barters ?? gameData.barters.getAll({ gameMode}),
-            options.crafts ?? gameData.crafts.getAll({ gameMode}),
+            options.barters ?? gameData.barters.getForItems([item.id], {gameMode}),
+            options.crafts ?? gameData.crafts.getForItems([item.id], {gameMode}),
             options.progress ?? progress.getProgressOrDefault(interaction.user.id)
         ]);
+        const rewardsItem = recipe => recipe.rewardItems.some(rew => rew.item === item.id);
+        const items = await withItems(options.items, getRecipeItemIds([...barters.filter(rewardsItem), ...crafts.filter(rewardsItem)]), {lang, gameMode});
 
         const embed = new EmbedBuilder();
 
@@ -547,7 +563,7 @@ const createEmbed = {
         const t = getFixedT(lang);
 
         const [ maps ] = await Promise.all([
-            options.maps ?? gameData.maps.getAll({lang, gameMode}),
+            options.maps ?? gameData.maps.getSummaries({lang, gameMode}),
         ]);
 
         const unlocksEmbed = new EmbedBuilder();
@@ -565,7 +581,7 @@ const createEmbed = {
         const t = getFixedT(lang);
 
         const [ tasks ] = await Promise.all([
-            options.tasks ?? gameData.tasks.getAll({lang, gameMode}),
+            options.tasks ?? gameData.tasks.getForItem(item.id, {lang, gameMode}),
         ]);
 
         const embed = new EmbedBuilder();

@@ -28,8 +28,8 @@ const defaultFunction = {
 
         if (!mapId) {
             const [maps, bosses, reports] = await Promise.all([
-                gameData.maps.getAll({lang, gameMode}),
-                gameData.bosses.getAll({lang, gameMode}),
+                gameData.maps.getSummaries({lang, gameMode}),
+                gameData.bosses.getSummaries({lang, gameMode}),
                 gameData.goonReports.get({gameMode})
             ]);
             const reportsEmbed = new EmbedBuilder();
@@ -59,7 +59,7 @@ const defaultFunction = {
             });
         }
 
-        const mapData = await gameData.maps.getAll(lang);
+        const mapData = await gameData.maps.getSummaries(lang);
         const selectedMap = mapData.find(m => m.id === mapId);
 
         const confirm = new ButtonBuilder()

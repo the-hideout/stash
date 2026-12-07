@@ -25,14 +25,11 @@ const defaultFunction = {
         const { lang, gameMode } = await progress.getInteractionSettings(interaction);
         const mapId = interaction.options.getString('map');
 
-        const [maps, items] = await Promise.all([
-            gameData.maps.getAll({lang, gameMode}),
-            gameData.items.getAll({lang, gameMode}),
-        ]);
+        const maps = await gameData.maps.getSummaries({lang, gameMode});
 
         const map = maps.find(m => m.id === mapId);
 
-        const embed = await createEmbed.map(map, interaction, {items, maps, interactionOptions: {lang, gameMode}});
+        const embed = await createEmbed.map(map, interaction, {maps, interactionSettings: {lang, gameMode}});
 
         return interaction.editReply({
             embeds: [embed],

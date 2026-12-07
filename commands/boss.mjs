@@ -70,22 +70,19 @@ const defaultFunction = {
         // Get the boss name from the command interaction
         const bossId = interaction.options.getString('boss');
 
-        const bosses = await gameData.bosses.getAll({lang});
-
-        // Fetch all current map/boss data
-        const maps = await gameData.maps.getAll({lang, gameMode});
-
-        // Fetch all items
-        const items = await gameData.items.getAll({lang, gameMode});
-
-        const tiers = await getTiers(gameMode);
+        // Fetch current map/boss data
+        const [bosses, maps, tiers] = await Promise.all([
+            gameData.bosses.getSummaries({lang}),
+            gameData.maps.getSummaries({lang, gameMode}),
+            getTiers(gameMode),
+        ]);
 
         // Construct the embed
         const embed = new EmbedBuilder();
 
-        const boss = bosses.find(b => b.id === bossId) ?? bosses.find(b => b.name.toLowerCase() === bossId.toLowerCase());
+        const bossSummary = bosses.find(b => b.id === bossId) ?? bosses.find(b => b.name.toLowerCase() === bossId.toLowerCase());
 
-        if (!boss) {
+        if (!bossSummary) {
             const embed = new EmbedBuilder();
             embed.setDescription(t(`Found no results for "{{searchString}}"`, {
                 searchString: bossId,
@@ -95,6 +92,14 @@ const defaultFunction = {
                 embeds: [embed],
             });
         }
+
+        // the full boss data includes its equipment and loot
+        const boss = await gameData.bosses.get(bossSummary.id, {lang});
+        const lootIds = [
+            ...boss.equipment.flatMap(contained => [contained.item, ...contained.contains.map(part => part.item)]),
+            ...boss.items.map(it => it.id),
+        ];
+        const items = await gameData.items.getByIds(lootIds, {lang, gameMode});
 
         // Add base fields to the embed
         // Construct the description with boss details

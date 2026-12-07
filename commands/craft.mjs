@@ -40,13 +40,11 @@ const defaultFunction = {
 
         const matchedCrafts = [];
 
-        const [items, crafts, hideout] = await Promise.all([
-            gameData.items.getAll({lang, gameMode}),
-            gameData.crafts.getAll({gameMode}),
+        const searchedItems = await gameData.items.search(searchString, {lang, gameMode});
+        const [crafts, hideout] = await Promise.all([
+            gameData.crafts.getForItems(searchedItems.map(item => item.id), {gameMode}),
             gameData.hideout.getAll({lang, gameMode}),
         ]);
-
-        const searchedItems = items.filter(item => item.name.toLowerCase().includes(searchString.toLowerCase()));
 
         for (const item of searchedItems) {
             for (const craft of crafts) {
@@ -75,7 +73,13 @@ const defaultFunction = {
 
         let embeds = [];
 
-        const prog = await progress.getProgressOrDefault(interaction.user.id);
+        const shownCrafts = matchedCrafts.slice(0, MAX_CRAFTS).map(id => crafts.find(r => r.id === id));
+        const [prog, items, otherRewardItems] = await Promise.all([
+            progress.getProgressOrDefault(interaction.user.id),
+            gameData.items.getByIds(createEmbed.getRecipeItemIds(shownCrafts), {lang, gameMode}),
+            // only names and links are needed for crafts listed after the ones shown
+            gameData.items.getSummaries(matchedCrafts.slice(MAX_CRAFTS).map(id => crafts.find(r => r.id === id).rewardItems[0].item), {lang, gameMode}),
+        ]);
 
         for (let i = 0; i < matchedCrafts.length; i = i + 1) {
             const craft = crafts.find(c => c.id === matchedCrafts[i]);
@@ -90,14 +94,14 @@ const defaultFunction = {
         if (matchedCrafts.length > MAX_CRAFTS) {
             const ending = new EmbedBuilder();
 
-            ending.setTitle("+" + (matchedCrafts.length - MAX_CRAFTS) + ` ${('more')}`);
+            ending.setTitle("+" + (matchedCrafts.length - MAX_CRAFTS) + ` ${t('more')}`);
             ending.setURL("https://tarkov.dev/hideout-profit/?search=" + encodeURIComponent(searchString));
 
             let otheritems = '';
 
             for (let i = MAX_CRAFTS; i < matchedCrafts.length; i = i + 1) {
                 const craft = crafts.find(c => c.id === matchedCrafts[i]);
-                const rewardItem = items.find(it => it.id === craft.rewardItems[0].item);
+                const rewardItem = otherRewardItems.find(it => it.id === craft.rewardItems[0].item);
                 const station = hideout.find(s => s.id === craft.station);
                 const bitemname = `[${rewardItem.name}](${rewardItem.link}) (${station.name} level ${craft.level})`;
 
