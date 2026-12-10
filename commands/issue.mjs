@@ -23,15 +23,16 @@ const defaultFunction = {
         await interaction.deferReply({flags: MessageFlags.Ephemeral});
         const { lang, gameMode } = await progress.getInteractionSettings(interaction);
         const t = getFixedT(lang);
-        const { member } = interaction;
+        // interaction.member is null in DMs; interaction.user is always set
+        const { user, guild } = interaction;
         const details = interaction.options.getString("message");
-    
+
         sendWebhook({
-            author: member.user.globalName,
-            authorPictureUrl: member.user.displayAvatarURL(),
+            author: user.globalName ?? user.username,
+            authorPictureUrl: user.displayAvatarURL(),
             title: 'Bug Report 🐞',
             message: details,
-            footer: `${member.guild ? `Server: ${member.guild.name}` : 'Reported in a DM'} | Language: ${lang} | Mode: ${gameMode}`,
+            footer: `${guild ? `Server: ${guild.name}` : 'Reported in a DM'} | Language: ${lang} | Mode: ${gameMode}`,
         });
         return interaction.editReply({
             content: t("Thanks for reporting, we're on it!"),
