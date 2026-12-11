@@ -1,4 +1,4 @@
-import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { EmbedBuilder, SlashCommandBuilder, AttachmentBuilder } from 'discord.js';
 import { DateTime } from 'luxon';
 
 import gameData from '../modules/game-data.mjs';
@@ -145,10 +145,19 @@ const defaultFunction = {
         };
 
         profileImageUrl.searchParams.set('data', JSON.stringify({aid: profile.aid, customization: profile.customization, equipment}));
-        if (profileImageUrl.toString().length <= 2048) {
-            embed.setImage(profileImageUrl.toString());
-            //console.log(profileImageUrl.toString());
-        } else {
+        // start fetching the profile image now, but don't wait for it before replying
+        let profileImagePromise;
+        if (profileImageUrl.toString().length <= 2048 && process.env.BOT_AUTH_HEADER) {
+            profileImagePromise = fetch(profileImageUrl, {headers: {'x-bot-auth': process.env.BOT_AUTH_HEADER}}).then(async imageResponse => {
+                if (!imageResponse.ok) {
+                    console.log(`Error fetching /player profile image for url length ${profileImageUrl.toString().length}: ${imageResponse.status} ${imageResponse.statusText}`);
+                    return;
+                }
+                return Buffer.from(await imageResponse.arrayBuffer());
+            }).catch(error => {
+                console.log(`Error fetching /player profile image for url length ${profileImageUrl.toString().length}: ${error.message}`);
+            });
+        } else if (process.env.BOT_AUTH_HEADER) {
             console.log(`Skipping /player profile image for url length ${profileImageUrl.toString().length}`);
             //console.log(JSON.stringify(equipment, null, 4));
         }
@@ -222,8 +231,21 @@ const defaultFunction = {
             embed.setFooter({text: footerText});
         }
 
+        const reply = await interaction.editReply({
+            embeds,
+        });
+
+        const profileImage = await profileImagePromise;
+        if (!profileImage) {
+            return reply;
+        }
+        embed.setImage(`attachment://${profile.aid}.webp`);
         return interaction.editReply({
             embeds,
+            files: [new AttachmentBuilder(profileImage, { name: `${profile.aid}.webp` })],
+        }).catch(error => {
+            console.log(`Error adding /player profile image to reply: ${error.message}`);
+            return reply;
         });
     },
     examples: [
