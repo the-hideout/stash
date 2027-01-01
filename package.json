@@ -25,11 +25,11 @@
     "ascii-table": "^0.0.9",
     "cron": "^3.1.7",
     "cross-env": "^10.1.0",
-    "discord-api-types": "^0.38.55",
-    "discord.js": "^14.27.0",
-    "dotenv": "^17.4.2",
-    "i18next": "^26.4.2",
-    "jsonpath-plus": "^10.4.0",
+    "discord-api-types": "^0.38.59",
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "i18next": "^27.1.5",
+    "jsonpath-plus": "^11.3.0",
     "luxon": "^3.7.2"
   },
   "devDependencies": {
